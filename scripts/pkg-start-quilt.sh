@@ -4,9 +4,9 @@ set -e
 
 if [ $# -lt 2 ]; then
   echo "ERROR: not enough arguments."
-  echo "USAGE: $0 patch_name dest_file_path"
+  echo "USAGE: $0 patch_name dest_file_path [ dest_file_path2 [...] ]"
   echo "   - patch_name      name of resulting patch file (without .patch extension)"
-  echo "   - dest_file_path  path (from here) and filename of file to patch."
+  echo "   - dest_file_path[2...]  path (from here) and filename of file(s) to patch."
   exit 1
 fi
 
@@ -17,9 +17,12 @@ fi
 
 export QUILT_PATCHES=debian/patches
 quilt new $1.patch
-quilt add $2
+shift
+for f in $*; do
+  quilt add $f
+done
 
-echo "Now modify $2..."
+echo "Now modify $*..."
 read -p "...and press ENTER when done." d
 
 quilt refresh
