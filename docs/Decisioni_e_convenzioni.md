@@ -128,6 +128,23 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 
 `dpkg-indi-3rdparty` ha script di build che scaricano un tag di `indilib/indi-3rdparty` (sorgenti, librerie, SDK binari dei produttori). Si costruisce con `debian/ci/build.sh` (§2.8). Le licenze di ridistribuzione degli SDK vanno verificate prima di aprire ad altri.
 
+***Pacchetti esclusi dal build***
+- `libricohcamerasdk`: l'SDK è distributo solo per ARM a 32bit, mentre KosmOS è solo 64bit.
+- `indi-pentax`: dipende da `libricohcamerasdk`.
+- `indi-icm-imu`: non è più presente la pacchettizzazione debian, presumiamo che non sia più mantenuto.
+
+***Patch***
+- `libfishcamp`: piccola patch nel packaging per un errore nel file .install
+- `libpigpiod`: aggiunta build-dep a systemd-dev, per permettere a pkg-config di trovare systemd su trixie
+- `indi-ahp-xc`: aggiunta build-dep a libahp-xc-dev, necessaria su trixie.
+- `indi-libcamera`: 
+  * CMakeLists.txt: per compilare in standard gnu++20 (necessario per libcamera)
+  * indi_libcamera.cpp: per adattare il due righe di codice alle versioni di libcamera su trixie.
+
+***Note***
+- `indi_libcamera` necessita del pacchetto `librpicam-app-dev`, dirstribuito da **RaspberryPi OS**: `build.sh` deve quindi inserire
+`raspi.sources` e `raspberrypi-archive-keyring.pgp` nella config di APT per poterlo installare.
+  
 ### 2.7. Repository APT
 
 - Una base `reprepro` per distro (`/bookworm/`, `/trixie/`), così i pool non si mescolano.
