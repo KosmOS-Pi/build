@@ -50,7 +50,8 @@ for p in $pkgs; do
 
 	if [ $code -eq 1 ] && [ "$ov" = "$nv" ]; then
 		echo "WARN     $p $nv: code CHANGED, version unchanged"
-		echo "           git diff --stat $old $new -- $p"
+		git --no-pager diff --stat "$old" "$new" -- "$p" | sed 's/^/           /'
+		git --no-pager diff --raw "$old" "$new" -- "$p" | sed 's/^/           /'
 		warn=$((warn + 1))
 	elif [ $code -eq 1 ]; then
 		echo "ok       $p $ov -> $nv"
