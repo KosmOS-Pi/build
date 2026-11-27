@@ -42,7 +42,9 @@ jobs:
           repository: KosmOS-Pi/pi-gen
           ref: ${{ env.PIGEN_REF }}
           path: pigen
-          sparse-checkout: stage2/99-kosmos-setup/files
+          sparse-checkout: |
+            stage0/00-configure-apt/files
+            stage2/99-kosmos-setup/files
 
       - name: KosmOS repositories as source of build dependencies
         run: |
@@ -87,6 +89,7 @@ jobs:
         env:
           OUT_DIR: ${{ github.workspace }}/out
           SRC_DIR: ${{ github.workspace }}/src
+          PIGEN_DIR: ${{ github.workspace }}/pigen
         run: |
           mkdir -p "$OUT_DIR"
           if [ -f debian/ci/build.sh ]; then
