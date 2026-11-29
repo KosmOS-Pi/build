@@ -72,8 +72,7 @@ Elenco completo dei repository `dpkg-<nome>`: non va mai ridotto ai soli pacchet
 | 2 | `libxisf` | upstream | `+kosmos-N~deb13` |
 | 3 | `libindi` | upstream | `+kosmos-N~deb13` |
 | 4 | `stellarsolver` | upstream | `+kosmos-N~deb13` |
-| 5 | `indi-3rdparty` | upstream, caso speciale (§2.6) | `+kosmos-N~deb13` |
-| 6 | `libbno08x` | upstream | `+kosmos-N~deb13` |
+| 5 | `indi-3rdparty` | upstream, caso speciale (§2.6): produce i `lib*`, gli `indi-*` e il meta `indi-3rdparty-all` | `X+indi<INDI>+kosmos-N~deb13` (meta: `<INDI>+kosmos-N~deb13`), senza epoch || 6 | `libbno08x` | upstream | `+kosmos-N~deb13` |
 | 7 | `kstars` | upstream | `5:` + `+kosmos-N~deb13` |
 | 8 | `python3-indi-client` | upstream | `+kosmos-N~deb13` |
 | 9 | `gsc` | upstream | `+kosmos-N~deb13` |
@@ -101,9 +100,14 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 | Tipo | Formato | Esempio | Controllo CI | Tag git |
 | --- | --- | --- | --- | --- |
 | upstream | `[epoch:]X+kosmos-N~deb13` | `0.2.14+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | `upstream/X` |
+| `indi-3rdparty` (driver, librerie) | `X+indi<INDI>+kosmos-N~deb13` | `2.6+indi2.2.5+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | tag di `indi-3rdparty` |
+| `indi-3rdparty-all` (meta) | `<INDI>+kosmos-N~deb13` | `2.2.5+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | – |
 | `kosmos-*` | `X.Y-N~deb13` | `1.4-1~deb13` | `-[0-9]+~deb13$` | `1.4-1_deb13` |
 
 - `+kosmos` sta nella **parte upstream**: per `dpkg` la revisione conta solo a upstream uguale, quindi `0.2.14-1kosmos1` perderebbe contro `0.2.14-2` della distro, mentre `0.2.14+kosmos-1` batte qualunque `0.2.14-N`. Va su **ogni** versione upstream, senza eccezioni.
+- **`indi-3rdparty`**: ogni pacchetto ha la propria versione (`X`, presa dalla prima riga del suo `debian/<pkg>/changelog`, senza l'eventuale revisione) seguita da `+indi<INDI>`, dove `<INDI>` è il tag in `indi-version` senza la `v`. La parte `+indi<INDI>` serve perché né il changelog né il `CMakeLists.txt` seguono davvero il codice: tra v2.2.4 e v2.2.5 molti driver sono cambiati senza alzare nessuna delle due versioni, e senza la parte `+indi` `reprepro` li salterebbe come «already there» e `promote.yml` non li porterebbe in `old`. Come conseguenza, a ogni release INDI cambiano le versioni di tutti i pacchetti, anche dei driver invariati. Il meta rappresenta l'insieme e usa solo `<INDI>`.
+- **`N` per pacchetto** in `revisions.tsv` (`<pacchetto> <versione upstream> <N>`, solo per `N` diverso da 1); se la versione upstream nel file non coincide con quella del changelog, `N` torna a 1. La riscrittura del changelog (versione e distribuzione `trixie`) la fa `set-version.sh` nella copia di lavoro, mai nei file tracciati.
+- **Nessun epoch** per `indi-3rdparty`: Debian non ne usa per gli `indi-*` e le sue versioni sono della forma `X+<data>-N`; la nostra, con `+indi` dopo `X`, la supera a parità di `X`.
 - `N` è la revisione di packaging: una correzione di solo packaging diventa `-2` e sostituisce `-1`; un nuovo upstream riparte da `-1`.
 - `~deb13` e non `~trixie`: `forky` ordina prima di `trixie`, i numeri crescono nel verso giusto. Al passaggio alla Debian successiva si aggiunge una voce di changelog per ogni pacchetto.
 - **Epoch**: solo dove la distro ne ha uno. Su trixie lo ha solo **KStars, valore `5`**, e resta `5` (le nostre versioni upstream sono molto superiori a quelle della distro, non serve alzarlo). Una volta pubblicato un epoch non si toglie.
@@ -126,25 +130,40 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 
 ### 2.6. Caso indi-3rdparty
 
-`dpkg-indi-3rdparty` ha script di build che scaricano un tag di `indilib/indi-3rdparty` (sorgenti, librerie, SDK binari dei produttori). Si costruisce con `debian/ci/build.sh` (§2.8). Le licenze di ridistribuzione degli SDK vanno verificate prima di aprire ad altri.
+`dpkg-indi-3rdparty` ha script di build che scaricano un tag di `indilib/indi-3rdparty` (sorgenti, librerie, SDK binari dei produttori). Si costruisce con `debian/ci/build.sh` (§2.8). Le licenze di redistribuzione degli SDK vanno verificate prima di aprire ad altri.
+
+***Struttura del repo***
+- `indi-version`: una riga, il tag upstream da costruire (es. `v2.2.5`). È l'unica fonte della versione INDI.
+- `pkgs.conf`: elenco dei pacchetti da costruire, nell'ordine di build (prima i `lib*`, poi gli `indi-*`).
+- `patches/`: patch applicate da `apply-patches.sh` al clone di upstream (vedi sotto).
+- `revisions.tsv`: revisione `N` dei pacchetti con `N` diverso da 1 (formato in §2.4).
+- `set-version.sh`: riscrive la prima riga del changelog nella copia di lavoro (versione e distribuzione `trixie`); `--meta` per `indi-3rdparty-all`.
+- `build-package.sh` (un pacchetto), `build-meta.sh` (meta, costruito per ultimo dai `.deb` presenti in `OUT_DIR`, su una copia del suo `debian/`).
+- Nessun file tracciato viene modificato durante il build.
+
+***Meccanismo di build***
+- Il clone di upstream è scaricato a ogni run (`download.sh`), e le patch si applicano su quello.
+- Ogni pacchetto costruito va in un **repo APT locale** del container (`/tmp/localrepo`, `[trusted=yes]`, usa e getta, senza segreti), senza `-dbgsym`. Non si installa nulla con `dpkg -i`: i `lib*` entrano nell'ambiente solo quando un pacchetto successivo li dichiara in `Build-Depends`, e `apt` ne risolve le dipendenze. Motivo: alcuni sorgenti producono binari non co-installabili (es. `libfli` e `libpro2` sulle stesse udev rules), e installare tutto fallirebbe.
+- Gli strumenti usati dagli script di build ma non dichiarati nei `control` (es. `pkg-config`) si installano in `build.sh`, non con patch ai pacchetti. Le patch ai `control` restano per le dipendenze che servono a un solo pacchetto.
+- Repo Raspberry Pi OS: `build.sh` copia `raspi.sources` e `raspberrypi-archive-keyring.pgp` da `stage0/00-configure-apt/files` di `pi-gen` (`RELEASE` → `trixie`), con pinning a 100 per tutto il repo e a 500 solo per `libcamera*`, `librpicam-app*` e `libpisp*`: le altre dipendenze restano Debian.
 
 ***Pacchetti esclusi dal build***
-- `libricohcamerasdk`: l'SDK è distributo solo per ARM a 32bit, mentre KosmOS è solo 64bit.
+- `libricohcamerasdk`: l'SDK è distribuito solo per ARM a 32 bit, mentre KosmOS è solo 64 bit.
 - `indi-pentax`: dipende da `libricohcamerasdk`.
 - `indi-icm-imu`: non è più presente la pacchettizzazione debian, presumiamo che non sia più mantenuto.
 
 ***Patch***
-- `libfishcamp`: piccola patch nel packaging per un errore nel file .install
-- `libpigpiod`: aggiunta build-dep a systemd-dev, per permettere a pkg-config di trovare systemd su trixie
-- `indi-ahp-xc`: aggiunta build-dep a libahp-xc-dev, necessaria su trixie.
-- `indi-libcamera`: 
-  * CMakeLists.txt: per compilare in standard gnu++20 (necessario per libcamera)
-  * indi_libcamera.cpp: per adattare il due righe di codice alle versioni di libcamera su trixie.
+- `libfishcamp`: piccola patch nel packaging per un errore nel file `.install`.
+- `libpigpiod`: aggiunta build-dep a `systemd-dev`, per permettere a pkg-config di trovare systemd su trixie.
+- `indi-ahp-xc`: aggiunta build-dep a `libahp-xc-dev`, necessaria su trixie.
+- `indi-libcamera`: serve **anche con la libcamera di Raspberry Pi OS** (0.8 al momento della prova; Debian trixie ha la 0.4). Entrambe le parti sono necessarie, provato con tre varianti di build:
+  * `CMakeLists.txt`: standard C++20, perché gli header di libcamera usano `std::span`;
+  * `indi_libcamera.cpp`: `PixelArraySize` non esiste più nelle proprietà di libcamera 0.8, si usa `PixelArrayActiveAreas`.
 
 ***Note***
-- `indi_libcamera` necessita del pacchetto `librpicam-app-dev`, dirstribuito da **RaspberryPi OS**: `build.sh` deve quindi inserire
-`raspi.sources` e `raspberrypi-archive-keyring.pgp` nella config di APT per poterlo installare.
-  
+- `indi-libcamera` necessita di `librpicam-app-dev`, distribuito da Raspberry Pi OS (vedi repo sopra). Il pacchetto dipende da `libcamera0.8` e `librpicam-app1`: a ogni salto di versione di libcamera in Raspberry Pi OS va ricompilato e la patch ricontrollata.
+- **Aggiornamento upstream**: cambiare `indi-version`, poi lanciare in locale `scripts/indi-check-changelogs.sh <tag-vecchio> <tag-nuovo> pkgs.conf` su un clone `--filter=blob:none`. Né il changelog né la versione nel `CMakeLists.txt` dei driver seguono il codice (tra v2.2.4 e v2.2.5, 9 driver con codice cambiato e changelog invariato); la parte `+indi<INDI>` della versione (§2.4) copre questo difetto. Lo script segnala i casi, e si valuta se serve una patch al changelog.
+
 ### 2.7. Repository APT
 
 - Una base `reprepro` per distro (`/bookworm/`, `/trixie/`), così i pool non si mescolano.
@@ -165,8 +184,13 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 - Tutti i workflow che scrivono sul repo APT stanno in `KosmOS-Pi/build`, con `concurrency: group: kosmos-repo`, `cancel-in-progress: false` (i gruppi valgono solo dentro un repo). Il gruppo tiene in attesa una sola run: lanciando più pacchetti insieme alcune intermedie possono essere cancellate.
 - Il job di **build non riceve mai segreti**; il job di pubblicazione sì (SFTP) e riceve solo gli artifact del build.
 - Build con `dpkg-buildpackage -us -uc -b`, senza `gbp` né `fetch-depth: 0`. Il changelog ha distribuzione `trixie` (o `UNRELEASED`).
-- Contratto per pacchetti particolari: se esiste `debian/ci/build.sh`, il workflow lo esegue con `bash` al posto di `mk-build-deps` + `dpkg-buildpackage`; gira come root in `debian:trixie`, riceve `OUT_DIR` (dove lasciare i `.deb`) e `SRC_DIR`; il job fallisce se `OUT_DIR` non contiene `.deb`.
+- Contratto per pacchetti particolari: se esiste `debian/ci/build.sh`, il workflow lo esegue con `bash` al posto di `mk-build-deps` + `dpkg-buildpackage`; gira come root in `debian:trixie` (niente `sudo`) e riceve tre variabili:
+  * `OUT_DIR`: dove lasciare i `.deb`;
+  * `SRC_DIR`: la radice del repo del pacchetto;
+  * `PIGEN_DIR`: il checkout sparse di `pi-gen`, con `stage0/00-configure-apt/files` (repo Raspberry Pi OS) e `stage2/99-kosmos-setup/files` (keyring).
+  Il job fallisce se `OUT_DIR` non contiene `.deb`. Lo script prepara da sé l'ambiente (sources aggiuntive, pinning, strumenti) e non modifica i file tracciati.
 - Il job di build aggiunge alle sources APT la base `trixie` (firmata, verificata con il keyring) e `trixie-testing` (`Trusted: yes`) per le dipendenze interne; il keyring usato è `kosmos-bootstrap.pgp` di `pi-gen` (ramo `kosmos-trixie`), controllato contro `kosmos-archive-keyring.fpr`. **Quindi il ramo `kosmos-trixie` di pi-gen è una dipendenza della CI** e va aggiornato a ogni cambio di chiave pubblica.
+Il checkout sparse di `pi-gen` comprende anche `stage0/00-configure-apt/files`, per i pacchetti (oggi solo `indi-3rdparty`) che hanno bisogno del repo Raspberry Pi OS: il loro `build.sh` lo configura a sua volta, con pinning (§2.6).
 - Prima della pubblicazione ogni `.deb` è controllato sulla versione (§2.4); nessun pacchetto è esentato. I `-dbgsym` non si pubblicano (opzione `include_dbgsym`).
 - Pubblicazione in `testing`, in quest'ordine: download via `lftp` di `conf/`, `db/`, `dists/<codename>` (non il pool); backup del `db/` come artifact (14 giorni); `includedeb` con `--export=never` saltando le versioni già presenti; `export <codename>`; upload in ordine **pool, db, dists**.
 - **Promozione** (`promote.yml`, input: nomi dei sorgenti e `repo_dir`), due job:
