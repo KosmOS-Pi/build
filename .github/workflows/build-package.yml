@@ -154,7 +154,7 @@ jobs:
       - name: Packages check
         run: |
           if [ "${{ inputs.include_dbgsym }}" != "true" ]; then
-            rm -f debs/*-dbgsym_*.deb
+            rm -f debs/*-dbgsym_*.deb debs/*-dbg_*.deb
           fi
           ls debs/*.deb
           for deb in debs/*.deb; do
