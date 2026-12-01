@@ -22,7 +22,8 @@ dir="dpkg-$name"
 run git clone "$GIT_BASE/$dir.git" "$dir"
 cd "$dir"
 
-if [ "$KOSMOS_PKG" = "no" ]; then
+# don't fetch author for kosmos-* and special dpkg-indi-3rdparty
+if [ "$KOSMOS_PKG" = "no" -o "$dir" = "dpkg-indi-3rdparty" ]; then
   # Author tags stay local: never push with --tags
   run git remote add author "$AUTHOR_URL"
   run git fetch author --tags
