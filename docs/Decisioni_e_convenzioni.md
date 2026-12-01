@@ -72,7 +72,8 @@ Elenco completo dei repository `dpkg-<nome>`: non va mai ridotto ai soli pacchet
 | 2 | `libxisf` | upstream | `+kosmos-N~deb13` |
 | 3 | `libindi` | upstream | `+kosmos-N~deb13` |
 | 4 | `stellarsolver` | upstream | `+kosmos-N~deb13` |
-| 5 | `indi-3rdparty` | upstream, caso speciale (§2.6): produce i `lib*`, gli `indi-*` e il meta `indi-3rdparty-all` | `X+indi<INDI>+kosmos-N~deb13` (meta: `<INDI>+kosmos-N~deb13`), senza epoch || 6 | `libbno08x` | upstream | `+kosmos-N~deb13` |
+| 5 | `indi-3rdparty` | upstream, caso speciale (§2.6): produce i `lib*`, gli `indi-*` e il meta `indi-3rdparty-all` | `X[+pK]+kosmos-N~deb13` (meta: `<INDI>+kosmos-N~deb13`), senza epoch |
+| 6 | `libbno08x` | upstream | `+kosmos-N~deb13` |
 | 7 | `kstars` | upstream | `5:` + `+kosmos-N~deb13` |
 | 8 | `python3-indi-client` | upstream | `+kosmos-N~deb13` |
 | 9 | `gsc` | upstream | `+kosmos-N~deb13` |
@@ -100,14 +101,12 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 | Tipo | Formato | Esempio | Controllo CI | Tag git |
 | --- | --- | --- | --- | --- |
 | upstream | `[epoch:]X+kosmos-N~deb13` | `0.2.14+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | `upstream/X` |
-| `indi-3rdparty` (driver, librerie) | `X+indi<INDI>+kosmos-N~deb13` | `2.6+indi2.2.5+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | tag di `indi-3rdparty` |
+| `indi-3rdparty` (driver, librerie) | `X[+pK]+kosmos-N~deb13` | `2.6+kosmos-1~deb13`, `2.6+p2+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | `trixie/<versione indi-3rdparty>` (senza `v`) |
 | `indi-3rdparty-all` (meta) | `<INDI>+kosmos-N~deb13` | `2.2.5+kosmos-1~deb13` | `\+kosmos-[0-9]+~deb13$` | – |
 | `kosmos-*` | `X.Y-N~deb13` | `1.4-1~deb13` | `-[0-9]+~deb13$` | `1.4-1_deb13` |
 
 - `+kosmos` sta nella **parte upstream**: per `dpkg` la revisione conta solo a upstream uguale, quindi `0.2.14-1kosmos1` perderebbe contro `0.2.14-2` della distro, mentre `0.2.14+kosmos-1` batte qualunque `0.2.14-N`. Va su **ogni** versione upstream, senza eccezioni.
-- **`indi-3rdparty`**: ogni pacchetto ha la propria versione (`X`, presa dalla prima riga del suo `debian/<pkg>/changelog`, senza l'eventuale revisione) seguita da `+indi<INDI>`, dove `<INDI>` è il tag in `indi-version` senza la `v`. La parte `+indi<INDI>` serve perché né il changelog né il `CMakeLists.txt` seguono davvero il codice: tra v2.2.4 e v2.2.5 molti driver sono cambiati senza alzare nessuna delle due versioni, e senza la parte `+indi` `reprepro` li salterebbe come «already there» e `promote.yml` non li porterebbe in `old`. Come conseguenza, a ogni release INDI cambiano le versioni di tutti i pacchetti, anche dei driver invariati. Il meta rappresenta l'insieme e usa solo `<INDI>`.
-- **`N` per pacchetto** in `revisions.tsv` (`<pacchetto> <versione upstream> <N>`, solo per `N` diverso da 1); se la versione upstream nel file non coincide con quella del changelog, `N` torna a 1. La riscrittura del changelog (versione e distribuzione `trixie`) la fa `set-version.sh` nella copia di lavoro, mai nei file tracciati.
-- **Nessun epoch** per `indi-3rdparty`: Debian non ne usa per gli `indi-*` e le sue versioni sono della forma `X+<data>-N`; la nostra, con `+indi` dopo `X`, la supera a parità di `X`.
+- **`indi-3rdparty`**: ogni pacchetto ha la propria versione, contenuta nel file `versions.tsv`. Vedi §2.6 **Versioni** per i dettagli.
 - `N` è la revisione di packaging: una correzione di solo packaging diventa `-2` e sostituisce `-1`; un nuovo upstream riparte da `-1`.
 - `~deb13` e non `~trixie`: `forky` ordina prima di `trixie`, i numeri crescono nel verso giusto. Al passaggio alla Debian successiva si aggiunge una voce di changelog per ogni pacchetto.
 - **Epoch**: solo dove la distro ne ha uno. Su trixie lo ha solo **KStars, valore `5`**, e resta `5` (le nostre versioni upstream sono molto superiori a quelle della distro, non serve alzarlo). Una volta pubblicato un epoch non si toglie.
@@ -136,13 +135,24 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 - `indi-version`: una riga, il tag upstream da costruire (es. `v2.2.5`). È l'unica fonte della versione INDI.
 - `pkgs.conf`: elenco dei pacchetti da costruire, nell'ordine di build (prima i `lib*`, poi gli `indi-*`).
 - `patches/`: patch applicate da `apply-patches.sh` al clone di upstream (vedi sotto).
-- `revisions.tsv`: revisione `N` dei pacchetti con `N` diverso da 1 (formato in §2.4).
-- `set-version.sh`: riscrive la prima riga del changelog nella copia di lavoro (versione e distribuzione `trixie`); `--meta` per `indi-3rdparty-all`.
+- `versions.tsv`: formato `<pacchetto> <X> <K> <N> <nota>` di tutti i pacchetti in `pkgs.conf` (formato in §2.4).
+- `set-version.sh`: aggiunge una nuova entry nel `changelog` con la versione (distribuzione `trixie`) da `versions.tsv` (dettagli in ***Versioni*** più sotto, e in `README-versions.md` nel repo).
 - `build-package.sh` (un pacchetto), `build-meta.sh` (meta, costruito per ultimo dai `.deb` presenti in `OUT_DIR`, su una copia del suo `debian/`).
+- `README-versions.md`: doc per versioning.
+- `indi-check-versions.sh`, in `build/scripts/`: controlla `versions.tsv` e genera la bozza con `--draft`.
 - Nessun file tracciato viene modificato durante il build.
 
+***Versioni***
+Ogni pacchetto nel repo ha la sua versione, nel formato `X[+pK]+kosmos-N~deb13`: `X` è la versione reale del driver, il suffisso `+pK` (con `K` > 0), se presente, indica che il codice è cambiato ma la versione non è stata aggiornata: ad ogni aggiornamento di `X`, `+pK` decade e `N` riparte da 1. Tutto questo serve perché spesso tra una release e l'altra di indi-3rdparty cambia il codice senza il congruente avanzamento di versione: es. tra v2.2.4 e v2.2.5 molti driver sono cambiati senza alzare nessuna delle due versioni identificabili nei contenuti del repo (né `CMakeLists.txt` né il `changelog` del packaging), e senza `+pK`, `reprepro` li salterebbe come «already there» e `promote.yml` non li porterebbe in `old`. 
+L'elenco di `X`, `K` e `N`, unitamente a delle note pro-memoria, è contenuto, pacchetto per pacchetto, nel file `versions.tsv` (`<pacchetto> <X> <K> <N> <note>`). 
+`set-version.sh` inserisce in testa al changelog, nella copia di lavoro e mai nei file tracciati, un blocco con la versione scelta (distribuzione `trixie`), il tag di indi-3rdparty e l'hash dell'ultimo commit del driver.
+Nessun epoch per questi package: Debian non ne usa per gli `indi-*` e le sue versioni sono solitamente nella forma `X+N` o `X+<data>-N`; la nostra, con `+kosmos` dopo `X[+pK]`, la supera a parità di `X`.
+Come regola generale, si usa la versione del driver/libreria (quella indicata da `CMakeLists.txt`). Per alcuni pacchetti, si è scelto di assegnare ad `X` la versione nel `changelog`; per esempio per alcuni pacchetti `lib*` degli SDK, quando comprendono all'interno SDK per hardware diversi con versioni diverse, ed in generale quando la storia del pacchetto mostra una consistenza nell'utilizzo ed avanzamento delle versioni da parte del maintainer. `N` è la revision del package, e riguarda, come per tutti gli altri pacchetti (§2.4), cambiamenti nel packaging che contengono però lo stesso codice upstream della versione precedente.
+Nelle note, in `versions.tsv`, sono indicati pro-memoria i motivi delle scelte. Ulteriori dettagli e procedura per l'aggiornamento upstream si trovano in `README-versions.md`
+  
+
 ***Meccanismo di build***
-- Il clone di upstream è scaricato a ogni run (`download.sh`), e le patch si applicano su quello.
+- Il clone di upstream è scaricato a ogni run (`download.sh`, clone blobless con storia), e le patch si applicano su quello.
 - Ogni pacchetto costruito va in un **repo APT locale** del container (`/tmp/localrepo`, `[trusted=yes]`, usa e getta, senza segreti), senza `-dbgsym`. Non si installa nulla con `dpkg -i`: i `lib*` entrano nell'ambiente solo quando un pacchetto successivo li dichiara in `Build-Depends`, e `apt` ne risolve le dipendenze. Motivo: alcuni sorgenti producono binari non co-installabili (es. `libfli` e `libpro2` sulle stesse udev rules), e installare tutto fallirebbe.
 - Gli strumenti usati dagli script di build ma non dichiarati nei `control` (es. `pkg-config`) si installano in `build.sh`, non con patch ai pacchetti. Le patch ai `control` restano per le dipendenze che servono a un solo pacchetto.
 - Repo Raspberry Pi OS: `build.sh` copia `raspi.sources` e `raspberrypi-archive-keyring.pgp` da `stage0/00-configure-apt/files` di `pi-gen` (`RELEASE` → `trixie`), con pinning a 100 per tutto il repo e a 500 solo per `libcamera*`, `librpicam-app*` e `libpisp*`: le altre dipendenze restano Debian.
@@ -162,7 +172,7 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 
 ***Note***
 - `indi-libcamera` necessita di `librpicam-app-dev`, distribuito da Raspberry Pi OS (vedi repo sopra). Il pacchetto dipende da `libcamera0.8` e `librpicam-app1`: a ogni salto di versione di libcamera in Raspberry Pi OS va ricompilato e la patch ricontrollata.
-- **Aggiornamento upstream**: cambiare `indi-version`, poi lanciare in locale `scripts/indi-check-changelogs.sh <tag-vecchio> <tag-nuovo> pkgs.conf` su un clone `--filter=blob:none`. Né il changelog né la versione nel `CMakeLists.txt` dei driver seguono il codice (tra v2.2.4 e v2.2.5, 9 driver con codice cambiato e changelog invariato); la parte `+indi<INDI>` della versione (§2.4) copre questo difetto. Lo script segnala i casi, e si valuta se serve una patch al changelog.
+
 
 ### 2.7. Repository APT
 
