@@ -147,7 +147,7 @@ Ogni pacchetto nel repo ha la sua versione, nel formato `X[+pK]+kosmos-N~deb13`:
 L'elenco di `X`, `K` e `N`, unitamente a delle note pro-memoria, è contenuto, pacchetto per pacchetto, nel file `versions.tsv` (`<pacchetto> <X> <K> <N> <note>`). 
 `set-version.sh` inserisce in testa al changelog, nella copia di lavoro e mai nei file tracciati, un blocco con la versione scelta (distribuzione `trixie`), il tag di indi-3rdparty e l'hash dell'ultimo commit del driver.
 Nessun epoch per questi package: Debian non ne usa per gli `indi-*` e le sue versioni sono solitamente nella forma `X+N` o `X+<data>-N`; la nostra, con `+kosmos` dopo `X[+pK]`, la supera a parità di `X`.
-Come regola generale, si usa la versione del driver/libreria (quella indicata da `CMakeLists.txt`). Per alcuni pacchetti, si è scelto di assegnare ad `X` la versione nel `changelog`; per esempio per alcuni pacchetti `lib*` degli SDK, quando comprendono all'interno SDK per hardware diversi con versioni diverse, ed in generale quando la storia del pacchetto mostra una consistenza nell'utilizzo ed avanzamento delle versioni da parte del maintainer. `N` è la revision del package, e riguarda, come per tutti gli altri pacchetti (§2.4), cambiamenti nel packaging che contengono però lo stesso codice upstream della versione precedente.
+Come regola generale, si usa la versione del driver/libreria (quella indicata da `CMakeLists.txt`). Per alcuni pacchetti, si è scelto di assegnare ad `X` la versione nel `changelog`; per esempio per alcuni pacchetti `lib*` degli SDK, quando comprendono all'interno SDK per hardware diversi con versioni diverse, ed in generale quando la storia del pacchetto mostra una consistenza nell'utilizzo ed avanzamento delle versioni da parte del maintainer. `N` è la revision del package, e riguarda, come per tutti gli altri pacchetti (§2.4), cambiamenti nel packaging che contengono però lo stesso codice upstream della versione precedente. Un incremento forzato di `N` è necessario anche quando, ad un cambiamento di minor version della libreria INDI è necessario ricompilare e ripubblicare anche i pacchetti con upstream non cambiato.
 Nelle note, in `versions.tsv`, sono indicati pro-memoria i motivi delle scelte. Ulteriori dettagli e procedura per l'aggiornamento upstream si trovano in `README-versions.md`
   
 
@@ -216,6 +216,13 @@ Il checkout sparse di `pi-gen` comprende anche `stage0/00-configure-apt/files`, 
 - `old` contiene la **precedente versione upstream**, non ogni push. Una revisione `-2` della stessa upstream sostituisce la `-1` dovunque e non genera promozione in `old`.
 - Cadenza circa bimestrale.
 - Prima di aprire ad altri servono: `kosmos-archive-keyring` e `kosmos-apt-config` pubblicati, fingerprint della primaria su più canali (§2.10), licenze degli SDK verificate, rollback documentato.
+- **Coerenza tra `libindi` e i pacchetti di `indi-3rdparty`.** Non si può verificare che ogni driver funzioni con ogni versione di `libindi`, quindi si assume che:
+  * `lib*` e `indi-*` costruiti dallo stesso tag di `indi-3rdparty` siano coerenti tra loro;
+  * l'ABI di `libindi` sia stabile entro lo stesso minor (2.2.x): un driver costruito su una `libindi` 2.2.N funziona con qualunque 2.2.M installata. Il rischio sta nel driver contro la `libindi` installata, non nel protocollo con `indiserver`, che è XML e indipendente dalla versione di compilazione.
+- **Cambio di minor INDI** (es. 2.2 → 2.3): si alza `N` a **tutti** i pacchetti di `versions.tsv`, così vengono ricompilati e ripubblicati contro la nuova `libindi`. Con un patch release (2.2.5 → 2.2.6) si ripubblicano solo i pacchetti il cui `X` o `K` è cambiato.
+ Il `Depends` generato (`libindi1 (>= versione di build)`) impedisce di installare un driver su una `libindi` più vecchia, ma non il contrario: per questo il cambio di minor richiede la ricompilazione di tutti.
+- Conseguenza dello schema per driver (§2.4): in `current` un driver può restare costruito su una `libindi` più vecchia di quella installata. È il comportamento previsto entro lo stesso minor.
+- `old` è per pacchetto e non garantisce coerenza tra pacchetti diversi: serve per tornare indietro manualmente su un singolo pacchetto, non per riportare l'intero sistema a un rilascio INDI precedente.
 
 ### 2.10. Chiavi di firma
 
