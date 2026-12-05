@@ -1,0 +1,124 @@
+name: reusable-publish
+# Reusable: collect all the artifacts "debs-<group>-*" of this run, add them to
+# trixie-testing with a single includedeb/export/upload.
+# Callers must pass "secrets: inherit" (SFTP secrets).
+on:
+  workflow_call:
+    inputs:
+      group:
+        description: "Artifact group to publish"
+        type: string
+        required: true
+      repo_dir:
+        description: "Repo folder on server"
+        type: string
+        default: trixie
+      include_dbgsym:
+        description: "Publish -dbgsym packages too"
+        type: boolean
+        default: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    concurrency:
+      group: kosmos-repo
+      cancel-in-progress: false
+    env:
+      SFTP_HOST: ${{ secrets.SFTP_HOST }}
+      SFTP_USER: ${{ secrets.SFTP_USER }}
+      SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+      SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
+      REPO_DIR: ${{ inputs.repo_dir }}
+      CODENAME: trixie-testing
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            reprepro lftp openssh-client ca-certificates
+          reprepro --version
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: debs-${{ inputs.group }}-*
+          merge-multiple: true
+          path: debs
+
+      - name: Packages check
+        run: |
+          if [ "${{ inputs.include_dbgsym }}" != "true" ]; then
+            rm -f debs/*-dbgsym_*.deb debs/*-dbg_*.deb
+          fi
+          ls debs/*.deb
+          for deb in debs/*.deb; do
+            name=$(dpkg-deb -f "$deb" Package)
+            ver=$(dpkg-deb -f "$deb" Version)
+            case "$name" in
+              kosmos-*) re='-[0-9]+~deb13$' ;;
+              *)        re='\+kosmos-[0-9]+~deb13$' ;;
+            esac
+            echo "$ver" | grep -Eq -- "$re" \
+              || { echo "Invalid version: $name $ver (expected: $re)"; exit 1; }
+          done
+
+      - name: Download conf, db and dists from testing
+        run: |
+          mkdir -p /root/.ssh work
+          printf '%s\n' "$SFTP_KNOWN_HOSTS" > /root/.ssh/known_hosts
+          test -s /root/.ssh/known_hosts || { echo "SFTP_KNOWN_HOSTS is empty"; exit 1; }
+          lftp -u "$SFTP_USER,$SFTP_PASSWORD" "sftp://$SFTP_HOST" <<EOF
+          set cmd:fail-exit yes
+          set net:max-retries 3
+          set net:timeout 20
+          mirror --parallel=1 "$REPO_DIR/conf" work/conf
+          mirror --parallel=1 "$REPO_DIR/db" work/db
+          mirror --parallel=1 "$REPO_DIR/dists/$CODENAME" "work/dists/$CODENAME"
+          bye
+          EOF
+
+      - name: DB backup
+        uses: actions/upload-artifact@v7
+        with:
+          name: db-backup-${{ github.run_id }}-${{ inputs.group }}
+          path: work/db
+          retention-days: 14
+
+      - name: Included packages
+        id: inc
+        run: |
+          cd work
+          mkdir -p pool
+          added=false
+          for deb in ../debs/*.deb; do
+            name=$(dpkg-deb -f "$deb" Package)
+            ver=$(dpkg-deb -f "$deb" Version)
+            cur=$(reprepro -b . list "$CODENAME" "$name" | cut -d' ' -f3)
+            if [ "$cur" = "$ver" ]; then
+              echo "skip $name $ver (already there)"
+              continue
+            fi
+            echo "add   $name $ver"
+            reprepro -b . --export=never includedeb "$CODENAME" "$deb"
+            added=true
+          done
+          echo "added=$added" >> "$GITHUB_OUTPUT"
+
+      - name: Export testing indexes
+        if: steps.inc.outputs.added == 'true'
+        run: reprepro -b work export "$CODENAME"
+
+      - name: Upload on server (pool, db, dists, in fixed order)
+        if: steps.inc.outputs.added == 'true'
+        run: |
+          cd work
+          lftp -u "$SFTP_USER,$SFTP_PASSWORD" "sftp://$SFTP_HOST" <<EOF
+          set cmd:fail-exit yes
+          set net:max-retries 3
+          set net:timeout 20
+          mirror -R --only-missing --parallel=1 pool "$REPO_DIR/pool"
+          mirror -R --delete --parallel=1 --exclude lockfile db "$REPO_DIR/db"
+          mirror -R --delete --parallel=1 "dists/$CODENAME" "$REPO_DIR/dists/$CODENAME"
+          bye
+          EOF

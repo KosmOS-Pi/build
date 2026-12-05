@@ -1,0 +1,131 @@
+name: reusable-build
+# Reusable: build ONE package and upload its .deb files as the artifact
+# "debs-<group>-<package>". It receives no secrets: callers must never
+# pass "secrets: inherit" to this workflow.
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "Package repo (ex. dpkg-libxisf)"
+        type: string
+        required: true
+      ref:
+        description: "Branch or tag to build"
+        type: string
+        default: debian/latest
+      repo_dir:
+        description: "Repo folder on server"
+        type: string
+        default: trixie
+      group:
+        description: "Artifact group: the publish job with the same group collects it"
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    env:
+      PIGEN_REF: kosmos-trixie
+      REPO_DIR: ${{ inputs.repo_dir }}
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates build-essential devscripts equivs fakeroot gnupg
+
+      - uses: actions/checkout@v7
+        with:
+          repository: KosmOS-Pi/${{ inputs.package }}
+          ref: ${{ inputs.ref }}
+          path: src
+
+      # Public keyring and expected fingerprint live in pi-gen (bootstrap files).
+      - uses: actions/checkout@v7
+        with:
+          repository: KosmOS-Pi/pi-gen
+          ref: ${{ env.PIGEN_REF }}
+          path: pigen
+          sparse-checkout: |
+            stage0/00-configure-apt/files
+            stage2/99-kosmos-setup/files
+
+      - name: KosmOS repositories as source of build dependencies
+        run: |
+          FILES=pigen/stage2/99-kosmos-setup/files
+          EXPECTED=$(tr -d '[:space:]' < "$FILES/kosmos-archive-keyring.fpr")
+          ACTUAL=$(gpg --show-keys --with-colons "$FILES/kosmos-bootstrap.pgp" \
+                   | awk -F: '$1=="fpr"{print $10; exit}')
+          echo "Expected primary fingerprint: $EXPECTED"
+          echo "Keyring primary fingerprint:  $ACTUAL"
+          [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] \
+            || { echo "Keyring fingerprint mismatch"; exit 1; }
+          install -m 644 "$FILES/kosmos-bootstrap.pgp" /usr/share/keyrings/kosmos-build-keyring.pgp
+
+          # current: signed, verified with the keyring. testing: unsigned, trusted.
+          cat > /etc/apt/sources.list.d/kosmos-build.sources <<EOF
+          Types: deb
+          URIs: https://deb.kosmos-pi.org/$REPO_DIR/
+          Suites: trixie
+          Components: main
+          Architectures: arm64
+          Signed-By: /usr/share/keyrings/kosmos-build-keyring.pgp
+
+          Types: deb
+          URIs: https://deb.kosmos-pi.org/$REPO_DIR/
+          Suites: trixie-testing
+          Components: main
+          Architectures: arm64
+          Trusted: yes
+          EOF
+          apt-get update
+          apt-cache policy | grep -B1 -A2 deb.kosmos-pi.org || true
+
+      - name: Version from changelog
+        if: hashFiles('src/debian/changelog') != ''
+        working-directory: src
+        run: |
+          echo "Version: $(dpkg-parsechangelog -S Version)"
+          echo "Distribution: $(dpkg-parsechangelog -S Distribution)"
+
+      - name: Build
+        working-directory: src
+        env:
+          OUT_DIR: ${{ github.workspace }}/out
+          SRC_DIR: ${{ github.workspace }}/src
+          PIGEN_DIR: ${{ github.workspace }}/pigen
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ -f debian/ci/build.sh ]; then
+            echo "Custom build: debian/ci/build.sh"
+            bash debian/ci/build.sh
+          else
+            mk-build-deps -i -r -t "apt-get -y --no-install-recommends" debian/control
+            dpkg-buildpackage -us -uc -b -j"$(nproc)"
+            mv ../*.deb "$OUT_DIR"/
+          fi
+          ls "$OUT_DIR"/*.deb
+
+      - name: KosmOS packages installed as build dependencies
+        run: |
+          dpkg-query -W -f='${Package} ${Version}\n' \
+            | grep -E '\+kosmos-[0-9]+~deb13$|-[0-9]+~deb13$' \
+            || echo "None: all build dependencies come from Debian."
+
+      - name: Packages check
+        run: |
+          for f in out/*.deb; do
+            echo "== $f"
+            dpkg-deb -I "$f" | grep -E "Package|Version|Depends"
+          done
+          for lib in $(find src/debian -name '*.so*' -type f 2>/dev/null); do
+            echo "== NEEDED di $lib"
+            readelf -d "$lib" 2> /dev/null | grep NEEDED || echo "Not a shared lib."
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debs-${{ inputs.group }}-${{ inputs.package }}
+          path: out/*.deb
