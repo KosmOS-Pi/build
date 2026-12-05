@@ -1,0 +1,176 @@
+name: build-all
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Source package names, space separated (ex. libxisf libindi). Empty = all"
+        default: ""
+      ref:
+        description: "Branch or tag to build (the same for all packages)"
+        default: debian/latest
+      repo_dir:
+        description: "Repo folder on server"
+        default: trixie
+      include_dbgsym:
+        description: "Publish -dbgsym packages too"
+        type: boolean
+        default: false
+
+jobs:
+  # ---------------------------------------------------------------
+  # Reads stages.tsv, applies the "packages" filter, outputs one JSON
+  # list of repo names for each stage. An empty list skips the stage.
+  # ---------------------------------------------------------------
+  plan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      PACKAGES: ${{ inputs.packages }}
+    outputs:
+      s1: ${{ steps.plan.outputs.s1 }}
+      s2: ${{ steps.plan.outputs.s2 }}
+      s3: ${{ steps.plan.outputs.s3 }}
+      s4: ${{ steps.plan.outputs.s4 }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Plan the stages
+        id: plan
+        run: |
+          set -euo pipefail
+          set -f
+          read -ra arr <<< "$PACKAGES"
+          PACKAGES="${arr[*]:-}"
+
+          for p in $PACKAGES; do
+            [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] \
+              || { echo "Invalid package name: $p"; exit 1; }
+            awk -F'\t' -v p="$p" '$2==p{f=1} END{exit !f}' stages.tsv \
+              || { echo "Not in stages.tsv: $p"; exit 1; }
+          done
+
+          {
+            echo "### Build plan"
+            echo "Filter: ${PACKAGES:-(all packages)}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for s in 1 2 3 4; do
+            list=$(awk -F'\t' -v s="$s" '$1==s{print $2}' stages.tsv)
+            if [ -n "$PACKAGES" ]; then
+              sel=""
+              for n in $list; do
+                case " $PACKAGES " in *" $n "*) sel="$sel $n" ;; esac
+              done
+              list=$sel
+            fi
+            json=$(for n in $list; do echo "dpkg-$n"; done | jq -R . | jq -sc .)
+            echo "s$s=$json" >> "$GITHUB_OUTPUT"
+            echo "Stage $s: $json"
+            echo "stage $s: $json" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------
+  # Stage 1
+  # ---------------------------------------------------------------
+  build1:
+    needs: plan
+    if: needs.plan.outputs.s1 != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.s1) }}
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      package: ${{ matrix.package }}
+      ref: ${{ inputs.ref }}
+      repo_dir: ${{ inputs.repo_dir }}
+      group: stage1
+
+  publish1:
+    needs: build1
+    uses: ./.github/workflows/reusable-publish.yml
+    with:
+      group: stage1
+      repo_dir: ${{ inputs.repo_dir }}
+      include_dbgsym: ${{ inputs.include_dbgsym }}
+    secrets: inherit
+
+  # ---------------------------------------------------------------
+  # Stage 2 (starts when stage 1 is published, or was empty)
+  # ---------------------------------------------------------------
+  build2:
+    needs: [plan, publish1]
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.s2 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.s2) }}
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      package: ${{ matrix.package }}
+      ref: ${{ inputs.ref }}
+      repo_dir: ${{ inputs.repo_dir }}
+      group: stage2
+
+  publish2:
+    needs: build2
+    uses: ./.github/workflows/reusable-publish.yml
+    with:
+      group: stage2
+      repo_dir: ${{ inputs.repo_dir }}
+      include_dbgsym: ${{ inputs.include_dbgsym }}
+    secrets: inherit
+
+  # ---------------------------------------------------------------
+  # Stage 3
+  # ---------------------------------------------------------------
+  build3:
+    needs: [plan, publish2]
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.s3 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.s3) }}
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      package: ${{ matrix.package }}
+      ref: ${{ inputs.ref }}
+      repo_dir: ${{ inputs.repo_dir }}
+      group: stage3
+
+  publish3:
+    needs: build3
+    uses: ./.github/workflows/reusable-publish.yml
+    with:
+      group: stage3
+      repo_dir: ${{ inputs.repo_dir }}
+      include_dbgsym: ${{ inputs.include_dbgsym }}
+    secrets: inherit
+
+  # ---------------------------------------------------------------
+  # Stage 4
+  # ---------------------------------------------------------------
+  build4:
+    needs: [plan, publish3]
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.s4 != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.s4) }}
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      package: ${{ matrix.package }}
+      ref: ${{ inputs.ref }}
+      repo_dir: ${{ inputs.repo_dir }}
+      group: stage4
+
+  publish4:
+    needs: build4
+    uses: ./.github/workflows/reusable-publish.yml
+    with:
+      group: stage4
+      repo_dir: ${{ inputs.repo_dir }}
+      include_dbgsym: ${{ inputs.include_dbgsym }}
+    secrets: inherit

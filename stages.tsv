@@ -1,0 +1,28 @@
+# stage	source package
+# Packages of the same stage are built in parallel and must not build-depend
+# on each other. A stage starts only after the previous one is in testing.
+# Stages go from 1 to 4 (build-all.yml has four stage jobs).
+# The order below is a hypothesis: check it against the Build-Depends.
+1	fxload
+1	libxisf
+1	libbno08x
+1	gsc
+1	phdlogview
+1	kosmos-archive-keyring
+1	kosmos-apt-config
+1	kosmos-plasma-theme
+1	kosmos-notifications
+1	kosmos-desktop-defaults
+1	kosmos-welcome
+1	kosmos-autologin
+1	kosmos-samba-mods
+1	kosmos-desktop
+1	kosmos-mods
+2	libindi
+2	stellarsolver
+3	indi-3rdparty
+3	kstars
+3	phd2
+3	python3-indi-client
+4	kosmos-astrophotography
+# gotify: not started, not listed
