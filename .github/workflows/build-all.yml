@@ -90,6 +90,7 @@ jobs:
 
   publish1:
     needs: build1
+    if: ${{ !cancelled() && needs.build1.result == 'success' }}
     uses: ./.github/workflows/reusable-publish.yml
     with:
       group: stage1
@@ -116,6 +117,7 @@ jobs:
 
   publish2:
     needs: build2
+    if: ${{ !cancelled() && needs.build2.result == 'success' }}
     uses: ./.github/workflows/reusable-publish.yml
     with:
       group: stage2
@@ -142,6 +144,7 @@ jobs:
 
   publish3:
     needs: build3
+    if: ${{ !cancelled() && needs.build3.result == 'success' }}
     uses: ./.github/workflows/reusable-publish.yml
     with:
       group: stage3
@@ -168,6 +171,7 @@ jobs:
 
   publish4:
     needs: build4
+    if: ${{ !cancelled() && needs.build4.result == 'success' }}
     uses: ./.github/workflows/reusable-publish.yml
     with:
       group: stage4
