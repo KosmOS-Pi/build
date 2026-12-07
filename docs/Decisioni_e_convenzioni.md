@@ -50,7 +50,7 @@ Questa seconda parte raccoglie le regole in vigore, ciascuna con il perché in b
 - Con la stessa filosofia del punto precedente, davanti a un errore: prima un passo che stampa i fatti, poi la correzione; niente complessità sulla base di un'ipotesi.
 - Si lavora solo con `git clone/push` e portale GitHub: nessuna procedura definitiva deve richiedere SSH, SFTP o GPG dal computer di lavoro, tranne in fasi transitorie di sviluppo o test, se strettamente necessario.
 - Le cose non provate si dichiarano tali (molti comandi `reprepro`/`lftp`/`gpg` sono scritti a memoria).
-- Ogni funzione nuova della CI si prova prima con un workflow che non scrive sul repo APT (esempi: `test-signing`, `test-sftp`, `build-image`), poi si scrive quello vero.
+- Ogni funzione nuova della CI si prova prima con un workflow che non scrive sul repo APT (esempi: `test-signing`, `test-sftp`, `build-image`), poi si scrive quello vero. I workflow di build si collaudano con pacchetti già presenti in `testing` alla stessa versione: il publish salta le versioni presenti e non scrive, ma attraversa tutta la catena.`, `build-image`), poi si scrive quello vero.
 - Documentazione di contesto in due file: descrizione e decisioni (questo), TODO (stato). A ogni sessione si aggiorna di norma solo il TODO.
 - Nella produzione di packages, evitare più possibile di installare file in percorsi di proprietà di altri pacchetti (apt blocca); `dpkg-divert` solo come ultima risorsa.
 
@@ -93,7 +93,7 @@ Elenco completo dei repository `dpkg-<nome>`: non va mai ridotto ai soli pacchet
 | 23 | `kosmos-astrophotography` | kosmos-*, meta | `X.Y-N~deb13` |
 | – | `kosmos-headless` | **eliminato** (sostituito da `video=` in `cmdline.txt`) | – |
 
-Ogni pacchetto nuovo va aggiunto qui, in `scripts/packages.tsv` (se ha un upstream) e nel TODO.
+Ogni pacchetto nuovo va aggiunto qui, in `scripts/packages.tsv` (se ha un upstream), in `stages.tsv` (§2.8) e nel TODO. Un pacchetto assente da `stages.tsv` non viene costruito da `build-all`, senza errori.
 Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recommends`.
 
 ### 2.4. Versioning
@@ -118,6 +118,7 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 ### 2.5. Repository dei pacchetti
 
 - Rami `upstream/latest` (sorgente puro dell'autore) e `debian/latest` (upstream + `debian/`, ramo di default). Tag `upstream/X.Y.Z`. Il remote dell'autore si chiama `author`.
+- I repo senza upstream da gestire (`kosmos-*`, `indi-3rdparty`) hanno il solo ramo `debian/latest`, che è anche il default. Così `build-package` e `build-all` usano lo stesso `ref` per ogni pacchetto, senza eccezioni.
 - Niente ramo `ds-clean`. Le librerie incluse nei sorgenti si lasciano e si evita di compilarle (es. `-DUSE_BUNDLED_LIBS=Off`); dopo ogni build si controlla che i binari dipendano solo da librerie di sistema (`readelf -d … | grep NEEDED`, `Depends`), perché un'opzione rinominata non dà errori.
 - Aggiornamento upstream: fast-forward di `upstream/latest`, tag, **merge (mai rebase)** in `debian/latest`, poi changelog. Lo fa `scripts/pkg-update-upstream.sh`.
 - **Eccezione KStars**: l'autore non tagga, ogni versione è un branch `stable-X.Y.Z` con cherry-pick, quindi la storia non è lineare. L'albero di `upstream/latest` è sempre identico alla punta di `author/stable-X.Y.Z` (`merge --no-commit -s ours` + `read-tree -u --reset`); in `debian/latest` lo stesso, poi `git checkout HEAD -- debian`. Mai conflitti a mano. I due `git diff --stat` finali devono essere vuoti (il secondo escludendo `debian/`). Script: `scripts/kstars_update.sh <X.Y.Z>`.
@@ -136,6 +137,8 @@ Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recomme
 - `pkgs.conf`: elenco dei pacchetti da costruire, nell'ordine di build (prima i `lib*`, poi gli `indi-*`).
 - `patches/`: patch applicate da `apply-patches.sh` al clone di upstream (vedi sotto).
 - `versions.tsv`: formato `<pacchetto> <X> <K> <N> <nota>` di tutti i pacchetti in `pkgs.conf` (formato in §2.4).
+- `licenses.tsv`: registro delle licenze di tutti i pacchetti di `pkgs.conf`, formato `<pacchetto> <classe> <etichetta> <sha256> <tag-verificato> <nota>` (sei colonne sempre piene, `-` se vuote). Descrizione nel paragrafo ***Licenze***.
+- `indi-check-licenses.sh`, in `build/scripts/`: controlla `licenses.tsv` contro un tag e genera la bozza con `--draft`; `--scan <tag> <pacchetto>` mostra i file con wording di licenza nei sorgenti.
 - `set-version.sh`: aggiunge una nuova entry nel `changelog` con la versione (distribuzione `trixie`) da `versions.tsv` (dettagli in ***Versioni*** più sotto, e in `README-versions.md` nel repo).
 - `build-package.sh` (un pacchetto), `build-meta.sh` (meta, costruito per ultimo dai `.deb` presenti in `OUT_DIR`, su una copia del suo `debian/`).
 - `README-versions.md`: doc per versioning.
@@ -149,7 +152,17 @@ L'elenco di `X`, `K` e `N`, unitamente a delle note pro-memoria, è contenuto, p
 Nessun epoch per questi package: Debian non ne usa per gli `indi-*` e le sue versioni sono solitamente nella forma `X+N` o `X+<data>-N`; la nostra, con `+kosmos` dopo `X[+pK]`, la supera a parità di `X`.
 Come regola generale, si usa la versione del driver/libreria (quella indicata da `CMakeLists.txt`). Per alcuni pacchetti, si è scelto di assegnare ad `X` la versione nel `changelog`; per esempio per alcuni pacchetti `lib*` degli SDK, quando comprendono all'interno SDK per hardware diversi con versioni diverse, ed in generale quando la storia del pacchetto mostra una consistenza nell'utilizzo ed avanzamento delle versioni da parte del maintainer. `N` è la revision del package, e riguarda, come per tutti gli altri pacchetti (§2.4), cambiamenti nel packaging che contengono però lo stesso codice upstream della versione precedente. Un incremento forzato di `N` è necessario anche quando, ad un cambiamento di minor version della libreria INDI è necessario ricompilare e ripubblicare anche i pacchetti con upstream non cambiato.
 Nelle note, in `versions.tsv`, sono indicati pro-memoria i motivi delle scelte. Ulteriori dettagli e procedura per l'aggiornamento upstream si trovano in `README-versions.md`
-  
+
+***Licenze***
+Le licenze di `indi-3rdparty` sono eterogenee: `debian/<pkg>/copyright` copiati da un pacchetto all'altro, `COPYING.LGPL` che contraddicono il `copyright`, SDK chiusi con concessioni diverse. Non si cerca una verità legale: `licenses.tsv` è un **registro di ciò che i file dichiarano**, e lo script segnala quando cambia.
+- `class`: `open` (sorgenti con licenza libera), `closed-redistributable` (SDK o binari del produttore con una concessione di ridistribuzione), `unknown` (nessuna concessione chiara: la riga resta segnalata di proposito).
+- `label`: identificatore SPDX se esiste, altrimenti sigla propria (`vendor-BSD-like`, `vendor-QSI`...); più licenze separate da virgola.
+- `sha256`: hash dei file `LICENSE*`/`LICENCE*`/`COPYING*`/`EULA*` del pacchetto (qualunque profondità) e di `debian/<pkg>/*copyright`, normalizzati e con il percorso. Le intestazioni dei sorgenti (`hdr:` nella nota) sono solo informative e non entrano nell'hash.
+- `verified-tag`: tag di `indi-3rdparty` in cui la riga è stata letta a mano; `-` = dedotta dalla bozza, non verificata.
+- `note`: obbligatoria per i `closed-redistributable` e deve dire perché si può ridistribuire.
+- Lo script segnala `NEW`, `UNKNOWN`, `CHANGED` (file di licenza diversi dall'hash, con diff dal `verified-tag`), `MISSING` (nessun file `copyright`), `NONOTE`, `INVALID`, `ORPHAN`. Il controllo vede il tag, non le patch applicate al build.
+- Le incongruenze si **annotano**, non si risolvono (esempi: `libsbig`, `LICENSE.firmware` più restrittiva del `copyright` CC-BY: vale la più restrittiva; Toupcam, CC-BY nel `copyright` ma `COPYING.LGPL` nella cartella).
+- Vincoli da ricordare: `libatik`, `libinovasdk`, `libsbig`, `libmicam` ammettono la ridistribuzione binaria **senza modifiche** (attenzione allo strip); `libqsi` ammette solo la libreria compilata, per uso con camere QSI, e vieta di ridistribuire i sorgenti.
 
 ***Meccanismo di build***
 - Il clone di upstream è scaricato a ogni run (`download.sh`, clone blobless con storia), e le patch si applicano su quello.
@@ -191,8 +204,8 @@ Nelle note, in `versions.tsv`, sono indicati pro-memoria i motivi delle scelte. 
 
 ### 2.8. CI
 
-- Tutti i workflow che scrivono sul repo APT stanno in `KosmOS-Pi/build`, con `concurrency: group: kosmos-repo`, `cancel-in-progress: false` (i gruppi valgono solo dentro un repo). Il gruppo tiene in attesa una sola run: lanciando più pacchetti insieme alcune intermedie possono essere cancellate.
-- Il job di **build non riceve mai segreti**; il job di pubblicazione sì (SFTP) e riceve solo gli artifact del build.
+- Tutti i workflow che scrivono sul repo APT stanno in `KosmOS-Pi/build` e usano il gruppo `concurrency: group: kosmos-repo`, `cancel-in-progress: false` (i gruppi valgono solo dentro un repo). Per la pubblicazione il gruppo sta sul job di `reusable-publish.yml`, per la promozione sul workflow. Il gruppo tiene in attesa una sola run: per costruire più pacchetti non si lanciano più `build-package` insieme, ma un solo `build-all`.
+- Il job di **build non riceve mai segreti**; il job di pubblicazione sì (SFTP) e riceve solo gli artifact del build. `reusable-build.yml` non va mai chiamato con `secrets: inherit`.
 - Build con `dpkg-buildpackage -us -uc -b`, senza `gbp` né `fetch-depth: 0`. Il changelog ha distribuzione `trixie` (o `UNRELEASED`).
 - Contratto per pacchetti particolari: se esiste `debian/ci/build.sh`, il workflow lo esegue con `bash` al posto di `mk-build-deps` + `dpkg-buildpackage`; gira come root in `debian:trixie` (niente `sudo`) e riceve tre variabili:
   * `OUT_DIR`: dove lasciare i `.deb`;
@@ -211,11 +224,20 @@ Il checkout sparse di `pi-gen` comprende anche `stage0/00-configure-apt/files`, 
 - `build/scripts/` contiene script di gestione locale, senza credenziali nel repo, per la sola macchina personale. Gli script che necessitano di credenziali hosting, le leggono dal file `ftp.conf.sh` nella cartella da cui si lanciano.
 - Il build dell'immagine (`build-image`, solo `workflow_dispatch`, senza secret, `ubuntu-24.04-arm`) installa le dipendenze leggendo `pi-gen/depends` e, con `release` attivo, pubblica una pre-release di prova nel repo `build` (non come artifact, per la quota di storage). Le Release di prova si cancellano dal portale **insieme al tag** `image-test-N`.
 
+***Build di più pacchetti***
+- File in `build`: `build-package.yml` (manuale, un pacchetto), `build-all.yml` (orchestratore), `reusable-build.yml` (build di un pacchetto, nessun segreto), `reusable-publish.yml` (pubblicazione di un gruppo di artifact), `stages.tsv` (mappa pacchetto → stadio). `build-package` e `build-all` sono solo chiamanti: la logica sta nei due riusabili.
+- **Stadi** da 1 a 4, in `stages.tsv` (`<stadio>` TAB `<sorgente>`). Le dipendenze di build interne si prendono dal repo APT, quindi un pacchetto si compila solo dopo che le sue dipendenze sono in `testing`: pacchetti dello stesso stadio non dipendono tra loro, e un pacchetto nuovo va nello stadio successivo a quello della sua ultima dipendenza di build. `kosmos-astrophotography` sta per ultimo.
+- Per ogni stadio: build in parallelo (`fail-fast: false`, così una run mostra tutti i fallimenti), poi **un solo** publish (un `includedeb`, un `export`, un upload). Il publish parte solo se tutti i build dello stadio sono riusciti: niente pubblicazioni parziali. Uno stadio fallito ferma i successivi; uno stadio senza pacchetti si salta.
+- Input di `build-all`: `packages` (nomi dei sorgenti separati da spazio, vuoto = tutti; un nome assente da `stages.tsv` ferma la run), `ref` unico per tutti (default `debian/latest`, non esiste un `ref` per pacchetto), `repo_dir`, `include_dbgsym`.
+- Artifact: `debs-<gruppo>-<pacchetto>` (gruppo `manual` oppure `stageN`); backup del `db/`: `db-backup-<run_id>-<gruppo>`. Il gruppo lega i build al publish che li raccoglie.
+- **Regola per i `needs`**: un job senza `if` ha `success()` implicito, che richiede riusciti anche gli antenati indiretti, e uno saltato non conta come riuscito. I job che devono partire anche con stadi precedenti vuoti hanno quindi una condizione esplicita: `!cancelled() && !failure() && <lista dello stadio non vuota>` per i build, `!cancelled() && needs.buildN.result == 'success'` per i publish. Trovato in collaudo: un publish non partiva dopo stadi vuoti.
+- Un rilancio ricompila anche i pacchetti già in `testing` (il publish salta le versioni presenti).
+
 ### 2.9. Politica dei rilasci
 
 - `old` contiene la **precedente versione upstream**, non ogni push. Una revisione `-2` della stessa upstream sostituisce la `-1` dovunque e non genera promozione in `old`.
 - Cadenza circa bimestrale.
-- Prima di aprire ad altri servono: `kosmos-archive-keyring` e `kosmos-apt-config` pubblicati, fingerprint della primaria su più canali (§2.10), licenze degli SDK verificate, rollback documentato.
+- Prima di aprire ad altri servono: `kosmos-archive-keyring` e `kosmos-apt-config` pubblicati, fingerprint della primaria su più canali (§2.10), licenze degli SDK classificate in `licenses.tsv` senza righe `unknown` non giustificate, strip verificato sui pacchetti con vincolo «senza modifiche», rollback documentato.
 - **Coerenza tra `libindi` e i pacchetti di `indi-3rdparty`.** Non si può verificare che ogni driver funzioni con ogni versione di `libindi`, quindi si assume che:
   * `lib*` e `indi-*` costruiti dallo stesso tag di `indi-3rdparty` siano coerenti tra loro;
   * l'ABI di `libindi` sia stabile entro lo stesso minor (2.2.x): un driver costruito su una `libindi` 2.2.N funziona con qualunque 2.2.M installata. Il rischio sta nel driver contro la `libindi` installata, non nel protocollo con `indiserver`, che è XML e indipendente dalla versione di compilazione.
@@ -248,6 +270,14 @@ Dettaglio operativo (comandi, file, rotazione, revoca) in «Chiavi di firma e ke
 - **Localizzazione, utente, WiFi**: l'immagine non conosce l'utente di destinazione, quindi `config` lascia i default di pi-gen (locale, fuso, tastiera) e non impone né country code né username. La documentazione prescrive di **usare rpi-imager** per preimpostare nome utente, WiFi e country, localizzazione e tastiera. Chi masterizza con un altro metodo deve fare il primo avvio con monitor, mouse e tastiera: parte l'onboarding di Raspberry Pi OS e chiede i dati essenziali.
 - L'utente `kosmonaut` (`FIRST_USER_NAME`) viene rinominato dall'onboarding, molto prima di `kosmos-setup`: quando si installa `kosmos-autologin` il nome è già definitivo. L'autologin SDDM sostituisce lo username reale in un file in `/etc/sddm.conf.d/`.
 - Senza `WPA_COUNTRY` il WiFi resta spento (NetworkManager `WirelessEnabled=false`) e `SelfHotspot` non parte: è il comportamento voluto in attesa del country code.
+- **Ethernet: DHCP con riserva link-local.** L'immagine installa in `/etc/NetworkManager/system-connections/` due profili cablati (`WiredDHCP.nmconnection` e `WiredLinkLocal.nmconnection`, permessi 600, installati da `99-kosmos-setup/00-run.sh`), così un cavo diretto Pi↔PC (senza DHCP) è raggiungibile senza configurare nulla (`ssh`/VNC, anche via `kosmos.local` grazie ad avahi).
+  * `WiredDHCP`: `autoconnect-priority=-90`, `ipv4.may-fail=false`, `ipv4.dhcp-timeout=20`, `autoconnect-retries=1`. Con il `may-fail=yes` di default NM considera riuscita l'attivazione anche senza indirizzo IPv4 e il profilo di riserva non verrebbe mai tentato; `may-fail=false` fa fallire davvero il DHCP, e `retries=1` evita i tentativi ripetuti prima del passaggio al profilo successivo.
+  * `WiredLinkLocal`: `autoconnect-priority=-100`, `ipv4.method=link-local`, `ipv6.method=link-local`. Entra solo dopo il fallimento di `WiredDHCP` (circa 20 s).
+  * Nessuno dei due ha `interface-name`: valgono anche per adattatori USB-ethernet.
+  * Perché due profili e non un `.conf` in `conf.d/`: il profilo cablato automatico di NM ("Wired connection 1") è generato in memoria (`/run`) con priorità -999, quindi non è distribuibile. La priorità non è impostabile come default globale e -1000 non è un valore valido (intervallo ±999).
+  * La presenza dei due profili in `/etc/` impedisce a NM di generare "Wired connection 1": è un effetto voluto, verificato sull'immagine.
+  * Limite noto: in link-local NM non ritenta il DHCP da solo. Il ritorno al DHCP avviene a un nuovo evento di link (cavo staccato e riattaccato); provato in entrambi i versi.
+  * Un profilo cablato creato dall'utente o da rpi-imager convive con questi due: va documentato.
 - Il **repo KosmOS lo configura l'immagine**, non `kosmos-setup.sh`: in stage2 (`99-kosmos-setup/00-run.sh`, in chroot) un `kosmos-bootstrap.sources` provvisorio con `Signed-By` verso `kosmos-bootstrap.pgp` permette di installare `kosmos-archive-keyring` e `kosmos-apt-config` verificando la firma; poi i due file provvisori si cancellano (altrimenti doppio `Signed-By`). Gli script di pi-gen partono con `-e`, così un errore ferma il build. `kosmos-setup.sh` si limita a installare i pacchetti.
 - Il file `kosmos-archive-keyring.fpr` (fingerprint della primaria, una riga, 40 caratteri) è confrontato col keyring di bootstrap sia nei workflow sia nello script di pi-gen. Protegge dagli errori, non da un attacco (stesso repo); la protezione vera è il confronto con i canali di §2.10.
 - Il keyring di bootstrap va aggiornato a ogni modifica della chiave pubblica; esiste in tre copie (pacchetto, `pi-gen`, `keys/` sul server) che devono restare identiche.
