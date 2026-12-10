@@ -95,6 +95,8 @@ Elenco completo dei repository `dpkg-<nome>`: non va mai ridotto ai soli pacchet
 
 Ogni pacchetto nuovo va aggiunto qui, in `scripts/packages.tsv` (se ha un upstream), in `stages.tsv` (§2.8) e nel TODO. Un pacchetto assente da `stages.tsv` non viene costruito da `build-all`, senza errori.
 Per i meta, `Depends` sul minimo che da senso al pacchetto, il resto in `Recommends`.
+Il maintainer di tutti i pacchetti è `KosmOS Packaging Team <packages@kosmos-pi.org>`. In `debian/control`, oltre al maintainer aggiungiamo `Uploaders:` con chi materialmente ha effettuato l'upload. 
+In `debian/changelog` è preferibile assegnare la nuova entry a chi materialmente ha fatto il lavoro, invece che il team.
 
 ### 2.4. Versioning
 
